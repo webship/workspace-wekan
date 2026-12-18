@@ -1,5 +1,9 @@
 # @webship.co/workspace-wekan
 
+<!-- links:start -->
+**Links:** [npm](https://www.npmjs.com/package/@webship.co/workspace-wekan) · [GitHub](https://github.com/webship/workspace-wekan) · [Issues](https://github.com/webship/workspace-wekan/issues) · [Releases](https://github.com/webship/workspace-wekan/releases) · [Docs](https://webship.co/docs/webship-workspace/1.0.x/plugins/wekan) · [Webship Workspace](https://webship.co/docs/webship-workspace/1.0.x)
+<!-- links:end -->
+
 Wekan, the open-source kanban board, for the [Webship Workspace](https://github.com/webship/workspace), a
 container-based workspace (DDEV by default). The plugin brings:
 
@@ -26,6 +30,8 @@ bash core/scripts/plugins.sh --activate wekan --with-needs
 bash core/scripts/plugins.sh --install wekan --with-needs
 bash core/scripts/plugins.sh --configure wekan
 ```
+
+Or the same steps with the core's command line, from the workspace: `webship-workspace plugin require wekan --with-needs`, then `plugin activate`, `plugin install` (and `plugin configure`) with the same name.
 
 ## What it needs
 
@@ -289,6 +295,19 @@ site as it found it.
 ## Sponsor
 
 Webship-js, its step packs, Webship Workspace and its plugins are free and open source. If they help your team, please [sponsor Webship](https://webship.co/sponsor). Sponsorship keeps them working with every new release of the platforms they test.
+
+## Users and roles
+
+The accounts the plugin makes on a site, the ones a scenario signs in as, each with a real role of Wekan (the build makes them with its own tools).
+
+| User | Role in Wekan | What they can do |
+| --- | --- | --- |
+| `owner` | board Board admin | Board settings and members |
+| `member` | board Normal | Cards and lists |
+| `reader` | board Read only | Reads only |
+| `stranger` | (no membership) | Board not found |
+
+Roles as Wekan documents them: https://github.com/wekan/wekan/blob/main/docs/Features/Board-Sidebar/Members/Roles.md
 
 ## License
 
