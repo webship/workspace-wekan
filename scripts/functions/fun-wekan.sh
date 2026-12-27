@@ -239,15 +239,14 @@ function wekan_probe() {
   ddev exec "curl -s -o /dev/null -m 15 -w '%{http_code}' http://wekan:8080/sign-in" < /dev/null 2>/dev/null | tr -d '\r' | tail -1 ;
 }
 
-# Wait until the site answers, in the project's folder: up to five minutes.
+# Wait until the site answers, in the project's folder: curl asks its sign-in page again every three seconds until it
+# answers, for up to plugin_wekan_wait seconds (core/config/plugin.wekan.settings.yml, 300 by default).
 function wekan_wait() {
-  local attempt code="" ;
-  for attempt in $(seq 1 100) ; do
-    code="$(wekan_probe)" ;
-    [ "${code}" = '200' ] && return 0 ;
-    sleep 3 ;
-  done
-  echo "Wekan did not answer (its sign-in page: ${code:-none}); the end of its log and of MongoDB's:" ;
+  local limit="${plugin_wekan_wait:-300}" code="" ;
+  [[ "${limit}" =~ ^[1-9][0-9]*$ ]] || limit=300 ;
+  ddev exec "curl -fsS -o /dev/null --retry ${limit} --retry-delay 3 --retry-all-errors --retry-max-time ${limit} -m 15 http://wekan:8080/sign-in" < /dev/null > /dev/null 2>&1 && return 0 ;
+  code="$(wekan_probe)" ;
+  echo "Wekan did not answer within ${limit} s (its sign-in page: ${code:-none}); the end of its log and of MongoDB's:" ;
   wekan_service_log wekan 30 ;
   wekan_service_log mongo 10 ;
   return 1 ;
@@ -469,7 +468,7 @@ function wekan_build() {
   cd ${WORKSPACE_ROOT}/${doc_name} || exit 1 ;
 
   # A project of the same name goes first, with its containers and its volumes (MongoDB's data and Wekan's files).
-  drop_database ;
+  wekan_ddev_locked drop_database ;
   local volume ;
   for volume in "ddev-${PROJECT_NAME}-wekan-db" "ddev-${PROJECT_NAME}-wekan-files" ; do
     if docker volume inspect "${volume}" > /dev/null 2>&1 ; then
@@ -484,11 +483,11 @@ function wekan_build() {
 
   # No MariaDB: the project's database is its own MongoDB service.
   if [ "${runtime}" = 'ddev' ] ; then
-    ddev config --project-type=generic --project-name=${PROJECT_NAME} --omit-containers=db \
+    wekan_ddev_locked ddev config --project-type=generic --project-name=${PROJECT_NAME} --omit-containers=db \
       --nodejs-version=$(ddev_nodejs_version) < /dev/null || exit 1 ;
   else
     # The runtime's own project: Docker Compose, Podman or Kubernetes, through the runtime layer.
-    ddev config --project-type=generic --webserver-type=generic --project-name=${PROJECT_NAME} --omit-containers=db --auto < /dev/null || exit 1 ;
+    wekan_ddev_locked ddev config --project-type=generic --webserver-type=generic --project-name=${PROJECT_NAME} --omit-containers=db --auto < /dev/null || exit 1 ;
   fi
   wekan_write_config "${project_path}" "${release}" "${runtime}" || exit 1 ;
   # The address once the runtime has given the project its port.
@@ -497,7 +496,7 @@ function wekan_build() {
   # Kubernetes takes Wekan's env file into a Secret of the project's own when the runtime writes the project's files:
   # once more, now that the site's values are there (Docker Compose and Podman read the file when the project starts).
   if [ "${runtime}" = 'kubernetes' ] ; then
-    ( cd "${project_path}" && ddev config < /dev/null > /dev/null ) || exit 1 ;
+    ( cd "${project_path}" && wekan_ddev_locked ddev config < /dev/null > /dev/null ) || exit 1 ;
   fi
 
   if [ "${runtime}" = 'ddev' ] ; then
@@ -505,7 +504,7 @@ function wekan_build() {
   else
     echo "Starting the project, MongoDB 7 and Wekan ${release}: their images are a download of about 600 MB the first time, and the web image is built with nginx." ;
   fi
-  ddev_up start -y < /dev/null || exit 1 ;
+  wekan_ddev_locked ddev_up start -y < /dev/null || exit 1 ;
   wekan_wait || exit 1 ;
 
   if [ "${INSTALL}" == 'yes' ] ; then
@@ -546,7 +545,7 @@ function add_wekan_users() {
     echo " ---------------------------------------------------------------- ";
     echo "      User name: ${!user_name}";
     echo "      User mail: ${!user_mail}";
-    echo "  User password: ${!user_password}";
+    echo "  User password: the default accounts' one, set in set_wekan_users (scripts/functions/fun-wekan.sh)";
     echo "      User role: $([ -n "${!user_role}" ] && echo "${!user_role} of ${WEKAN_BOARD_NAME}" || echo "not on ${WEKAN_BOARD_NAME}")";
     echo " ================================================================= ";
   done
@@ -618,7 +617,7 @@ function wekan_cli_tool() {
   trim_project_name ;
   wekan_enter_project || exit 1 ;
 
-  [ "$(wekan_probe)" = '200' ] || ddev start -y < /dev/null || exit 1 ;
+  [ "$(wekan_probe)" = '200' ] || wekan_ddev_locked ddev start -y < /dev/null || exit 1 ;
   wekan_wait > /dev/null || { echo "Wekan of ${PROJECT_NAME} does not answer; start it again (ddev restart in ${doc_name}/${PROJECT_NAME})." ; exit 1 ; } ;
 
   set_wekan_users ;
@@ -774,4 +773,30 @@ PYEOF
   else
     echo "  the default accounts and the sample content are on the site (${users[*]})" ;
   fi
+}
+
+# One ddev config, start, restart or delete at a time on this machine: each one can recreate DDEV's shared router,
+# and two at once can leave it removed, taking every *.ddev.site address down. The lock is the one the dashboard and
+# the core's ddev wrapper hold (WORKSPACE_DDEV_LOCK names another file); a caller that holds it already says so with
+# DDEV_ROUTER_LOCK_HELD, and then it is not taken again. The wait for it is plugin_wekan_lock_wait seconds
+# (core/config/plugin.wekan.settings.yml, 1800 by default). With no flock on the machine the command runs as before.
+function wekan_ddev_locked() {
+  local lock="${WORKSPACE_DDEV_LOCK:-${WORKSPACE_ROOT}/.ddev-router.lock}" wait="${plugin_wekan_lock_wait:-1800}" fd rc ;
+  [[ "${wait}" =~ ^[0-9]+$ ]] || wait=1800 ;
+  if [ -n "${DDEV_ROUTER_LOCK_HELD:-}" ] || ! command -v flock > /dev/null 2>&1 || ! { exec {fd}>> "${lock}" ; } 2> /dev/null ; then
+    "$@" ;
+    return $? ;
+  fi
+  if ! flock -x -n "${fd}" ; then
+    echo "Waiting for another ddev config or start on this machine to finish (${lock})." ;
+    if ! flock -x -w "${wait}" "${fd}" ; then
+      exec {fd}>&- ;
+      echo "The ddev lock ${lock} was not free after ${wait} s." ;
+      return 1 ;
+    fi
+  fi
+  ( exec {fd}>&- ; export DDEV_ROUTER_LOCK_HELD=1 ; "$@" ) ;
+  rc=$? ;
+  exec {fd}>&- ;
+  return ${rc} ;
 }

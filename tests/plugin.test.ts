@@ -137,7 +137,7 @@ test('the runtimes: DDEV, Docker Compose, Podman and Kubernetes; another is refu
   assert.match(build, /ddev config --project-type=generic --webserver-type=generic --project-name=\$\{PROJECT_NAME\} --omit-containers=db --auto/, 'nor elsewhere: the runtime\'s own project, with no MariaDB');
   assert.ok(build.indexOf('base_url="$(wekan_url)"') > build.indexOf('wekan_write_config'), 'the address is read once the runtime has given the project its port');
   const values = build.indexOf('wekan_write_env "${project_path}"');
-  const again = build.indexOf('if [ "${runtime}" = \'kubernetes\' ] ; then\n    ( cd "${project_path}" && ddev config < /dev/null > /dev/null ) || exit 1 ;');
+  const again = build.indexOf('if [ "${runtime}" = \'kubernetes\' ] ; then\n    ( cd "${project_path}" && wekan_ddev_locked ddev config < /dev/null > /dev/null ) || exit 1 ;');
   assert.ok(again > values && again < build.indexOf('ddev_up start'), 'on Kubernetes the project\'s files are written again once the site\'s values are there: its Secret takes Wekan\'s env file then');
   assert.match(build, /for volume in "ddev-\$\{PROJECT_NAME\}-wekan-db" "ddev-\$\{PROJECT_NAME\}-wekan-files" ; do/, 'a leftover volume of a project of the same name goes too');
   assert.match(read('README.md'), /Wekan needs a\nMongoDB-compatible database/, 'the README says why the database is MongoDB');
